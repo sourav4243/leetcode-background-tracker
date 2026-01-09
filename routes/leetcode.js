@@ -66,6 +66,27 @@ router.post("/", async (req, res) => {
 
     // Detect session start: false → true
     if (!wasActive && is_active_now) {
+      // Clean up any dangling session references
+      if (userState.current_session_id) {
+        const danglingSession = await DailySession.findOne({
+          session_id: userState.current_session_id,
+          is_complete: false,
+        });
+        
+        if (danglingSession) {
+          danglingSession.end_time = new Date();
+          danglingSession.duration_seconds = Math.floor(
+            (danglingSession.end_time - danglingSession.start_time) / 1000
+          );
+          danglingSession.is_complete = true;
+          danglingSession.interrupted_by_restart = true;
+          await danglingSession.save();
+          console.log(`Cleaned up dangling session: ${userState.current_session_id}`);
+          
+          await updateDailySummary(danglingSession.date);
+        }
+      }
+      
       const sessionId = uuidv4();
       const newSession = new DailySession({
         session_id: sessionId,
@@ -122,7 +143,7 @@ router.post("/", async (req, res) => {
 
     res.json({
       ok: true,
-      last_known_total_ms: userState.total_active_ms,
+      total_active_seconds: Math.floor(userState.total_active_ms / 1000),
     });
   } catch (error) {
     console.error("POST error:", error);
@@ -162,6 +183,7 @@ router.get("/", async (req, res) => {
         : 0,
       is_active_now: userState ? userState.is_active_now : false,
       last_update: userState ? userState.last_update : null,
+      daily_active_seconds: todaySummary.total_seconds || 0,
       daily_summary: todaySummary,
       sessions_today: todaySessions.map((s) => ({
         session_id: s.session_id,
